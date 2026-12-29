@@ -1006,9 +1006,27 @@ def test_small_step_candidate_has_finite_armijo_search_and_one_certificate(
     assert result["certificate_passed"] is True
     assert result["certificate_checks"] == 1
     assert 1 < int(result["line_search_trials"]) < 64
-    assert float(result["initial_candidate_mapping_norm"]) == pytest.approx(
+    # The first step is interior, so the mapping norm equals the norm
+    # of the gradient projected onto the zero-sum subspace. Check this
+    # identity tightly in the current arithmetic before comparing builds.
+    adjacency = np.asarray(fixture["adjacency"])
+    _, support, edges = core_and_support(adjacency, int(fixture["center"]), 4)
+    jacobian = local_moment_jacobian(adjacency, support, edges, 4)
+    coupling = OBJECTIVES["degree4"].symmetric_coupling[1:, :]
+    gradient = jacobian @ coupling @ np.asarray(fixture["estimate"])
+    projected = gradient - gradient.mean()
+    weights = np.array([adjacency[i, j] for i, j in edges])
+    assert np.min(weights - result["alpha_start"] * projected) > result["weight_floor"]
+    mapping = float(result["initial_candidate_mapping_norm"])
+    assert mapping == pytest.approx(np.linalg.norm(projected), rel=1e-12, abs=0.0)
+
+    # Centering entries near 1.56e6 leaves a norm of only 0.033. BLAS
+    # reduction order affects the uncentered scale. Allow one ulp of the
+    # raw gradient norm when comparing to the archived reference.
+    assert mapping == pytest.approx(
         fixture["initial_candidate_mapping_norm"],
-        rel=1e-10,
+        abs=math.ulp(float(np.linalg.norm(gradient))),
+        rel=0.0,
     )
     assert float(result["applied_delta_residual"]) <= float(
         result["applied_delta_tolerance"]
